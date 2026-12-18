@@ -114,6 +114,21 @@ textarea{
   .composer-wrap{left:0}
   .topbar{padding:0 12px}
 }
+  .desk-nav{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin-top:12px}
+  .desk-nav a{color:var(--muted)}
+  .header-actions{display:flex;align-items:center;gap:8px;min-width:0}
+  .header-actions .logout{width:auto;white-space:nowrap;font-size:12px;padding:7px 10px}
+  .chat-search{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--border);flex:0 0 auto}
+  .chat-search input{flex:1;min-width:120px;border:1px solid var(--border);padding:8px 10px;border-radius:9px}
+  .chat-search small{color:var(--muted);font-size:12px}
+  .app,.main{height:100dvh}
+  .composer-wrap{position:static;pointer-events:auto;padding:8px 18px max(12px,env(safe-area-inset-bottom));background:var(--bg);flex:0 0 auto}
+  .messages{padding:16px 18px;min-height:0}
+  .actions{gap:6px}
+  .counter{color:var(--muted);font-size:12px}
+  .login-screen{min-height:100dvh}
+  .send:focus-visible,.logout:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+  @media(max-width:800px){.user-email{max-width:130px}.brand{font-size:14px}.chat-search{padding:8px 12px}.composer-wrap{padding-left:10px;padding-right:10px}}
 </style>
 </head>
 <body>
@@ -121,7 +136,7 @@ textarea{
 <section class="login-screen" id="loginScreen">
   <div class="login-card">
     <h1>Private Chat</h1>
-    <p>Sign in with the email and password created in Firebase Authentication.</p>
+    <p>Sign in with your Firebase account. This is a shared workspace, not end-to-end encrypted messaging.</p>
     <form id="loginForm">
       <div class="field">
         <label for="email">Email</label>
@@ -132,8 +147,9 @@ textarea{
         <input id="password" type="password" autocomplete="current-password" required>
       </div>
       <button class="login-btn" id="loginBtn" type="submit">Sign in</button>
-      <div class="login-error" id="loginError"></div>
+      <div class="login-error" id="loginError" role="alert"></div>
     </form>
+    <nav class="desk-nav" aria-label="Desk apps"><a href="index.html">India market desk</a><a href="metals.html">Metals desk</a></nav>
   </div>
 </section>
 
@@ -144,7 +160,7 @@ textarea{
       <div class="side-sub">Firebase real-time workspace</div>
     </div>
     <div class="side-body">
-      <div class="status"><span class="dot"></span><strong>Connected</strong><br>Messages are shared through Cloud Firestore.</div>
+      <div class="status"><span class="dot"></span><strong id="connectionStatus" role="status">Connecting…</strong><br>Messages are shared through Cloud Firestore.</div>
     </div>
     <div class="side-foot">
       <button class="logout" id="logoutBtn">Sign out</button>
@@ -154,10 +170,11 @@ textarea{
   <main class="main">
     <header class="topbar">
       <div class="brand">Private Chat</div>
-      <div class="user-email" id="userEmail"></div>
+      <div class="header-actions"><div class="user-email" id="userEmail"></div><button class="logout" id="headerLogout" type="button">Sign out</button></div>
     </header>
 
-    <div class="error-banner" id="errorBanner"></div>
+    <div class="chat-search"><input type="search" id="messageSearch" aria-label="Search loaded messages" placeholder="Search recent messages"><small id="searchCount" role="status">Loading…</small></div>
+    <div class="error-banner" id="errorBanner" role="alert"></div>
 
     <section class="messages" id="messages">
       <div class="thread" id="thread">
@@ -167,9 +184,9 @@ textarea{
 
     <div class="composer-wrap">
       <div class="composer">
-        <textarea id="messageInput" placeholder="Message…" spellcheck="true"></textarea>
+        <textarea id="messageInput" aria-label="Message" placeholder="Message…" spellcheck="true" maxlength="4000"></textarea>
         <div class="actions">
-          <button class="attach-disabled" title="Cloud file storage is not configured yet" disabled>📎 Files soon</button>
+          <span class="counter" id="charCount">0 / 4000</span>
           <button class="send" id="sendBtn" disabled>Send</button>
         </div>
       </div>
@@ -225,6 +242,15 @@ const sendBtn = document.getElementById("sendBtn");
 const errorBanner = document.getElementById("errorBanner");
 
 let unsubscribeMessages = null;
+let recentMessages = [], sending = false, sessionReady = false, sessionVersion = 0;
+const searchInput = document.getElementById("messageSearch");
+const searchCount = document.getElementById("searchCount");
+const connectionStatus = document.getElementById("connectionStatus");
+const charCount = document.getElementById("charCount");
+function updateComposer(){
+  charCount.textContent=input.value.length+" / 4000";
+  sendBtn.disabled=sending||!sessionReady||!input.value.trim()||input.value.length>4000;
+}
 
 function escapeHtml(value=""){
   return String(value).replace(/[&<>"']/g, ch => ({
@@ -249,69 +275,67 @@ function formatTime(timestamp){
   });
 }
 
+function renderMessages(user, forceBottom=false){
+  const term=searchInput.value.trim().toLowerCase();
+  const visible=recentMessages.filter(m=>!term||[m.text,m.senderEmail].join(" ").toLowerCase().includes(term));
+  searchCount.textContent=visible.length+" of "+recentMessages.length+" recent messages";
+  const atBottom=messagesEl.scrollHeight-messagesEl.scrollTop-messagesEl.clientHeight<80;
+  if(!visible.length){
+    thread.textContent="";
+    const empty=document.createElement("div");
+    empty.className="welcome";
+    empty.textContent=term?"No matching messages.":"No messages yet. Send one to start the conversation.";
+    thread.appendChild(empty);
+    return;
+  }
+  thread.innerHTML=visible.map(m=>{
+    const mine=m.sender===user.uid, who=mine?"You":m.senderEmail||"Other user";
+    return '<div class="msg '+(mine?"mine":"other")+'"><div class="bubble">'+escapeHtml(m.text||"")+
+      '<div class="meta">'+escapeHtml(who)+(m.createdAt?" · "+escapeHtml(formatTime(m.createdAt)):"")+'</div></div></div>';
+  }).join("");
+  if(!term&&(forceBottom||atBottom)) requestAnimationFrame(()=>{messagesEl.scrollTop=messagesEl.scrollHeight;});
+}
 function startMessages(user){
   if(unsubscribeMessages) unsubscribeMessages();
-
-  const q = query(
-    collection(db, "messages"),
-    orderBy("createdAt", "asc"),
-    limit(500)
-  );
-
-  unsubscribeMessages = onSnapshot(q, snapshot => {
-    showError("");
-    if(snapshot.empty){
-      thread.innerHTML = '<div class="welcome"><h2 style="color:#111827;margin-bottom:8px">Start the conversation</h2><div>Send a message here, then open this same page on another computer and sign in.</div></div>';
-      return;
-    }
-
-    thread.innerHTML = snapshot.docs.map(doc => {
-      const m = doc.data();
-      const mine = m.sender === user.uid;
-      const who = mine ? "You" : (m.senderEmail || "Other user");
-      return `
-        <div class="msg ${mine ? "mine" : "other"}">
-          <div class="bubble">
-            ${escapeHtml(m.text || "")}
-            <div class="meta">${escapeHtml(who)}${m.createdAt ? " · " + escapeHtml(formatTime(m.createdAt)) : ""}</div>
-          </div>
-        </div>`;
-    }).join("");
-
-    requestAnimationFrame(() => {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    });
-  }, err => {
-    console.error(err);
-    showError("Could not read Firestore messages: " + err.message);
+  const version=++sessionVersion;
+  recentMessages=[]; sessionReady=false; updateComposer();
+  searchInput.value=""; searchCount.textContent="Loading…";
+  connectionStatus.textContent="Connecting…";
+  thread.textContent="";
+  const q=query(collection(db,"messages"),orderBy("createdAt","desc"),limit(500));
+  let first=true;
+  unsubscribeMessages=onSnapshot(q,{includeMetadataChanges:true},snapshot=>{
+    if(version!==sessionVersion) return;
+    sessionReady=true; updateComposer(); showError("");
+    connectionStatus.textContent=snapshot.metadata.fromCache?"Cached / offline":"Connected";
+    recentMessages=snapshot.docs.map(doc=>doc.data()).reverse();
+    renderMessages(user,first);first=false;
+  },err=>{
+    if(version!==sessionVersion) return;
+    console.error(err); sessionReady=false; updateComposer();
+    connectionStatus.textContent="Connection failed";
+    searchCount.textContent="Messages unavailable";
+    recentMessages=[]; thread.textContent="";
+    showError("Could not read Firestore messages: "+err.message);
   });
 }
-
 async function sendMessage(){
-  const text = input.value.trim();
-  const user = auth.currentUser;
-  if(!text || !user) return;
-
-  sendBtn.disabled = true;
-  showError("");
-
+  const text=input.value.trim(), user=auth.currentUser, version=sessionVersion;
+  if(!text||!user||!sessionReady||sending||text.length>4000) return;
+  sending=true; updateComposer(); showError("");
   try{
-    await addDoc(collection(db, "messages"), {
-      text,
-      sender: user.uid,
-      senderEmail: user.email || "",
-      createdAt: serverTimestamp()
+    await addDoc(collection(db,"messages"),{
+      text,sender:user.uid,senderEmail:user.email||"",createdAt:serverTimestamp()
     });
-    input.value = "";
-    autoGrow();
+    if(version===sessionVersion&&input.value.trim()===text){input.value="";autoGrow();}
   }catch(err){
     console.error(err);
-    showError("Message failed to send: " + err.message);
+    if(version===sessionVersion) showError("Message failed to send: "+err.message);
   }finally{
-    sendBtn.disabled = !input.value.trim();
-    input.focus();
+    if(version===sessionVersion){sending=false; updateComposer();input.focus();}
   }
 }
+searchInput.addEventListener("input",()=>{if(auth.currentUser&&sessionReady)renderMessages(auth.currentUser);});
 
 loginForm.addEventListener("submit", async e => {
   e.preventDefault();
@@ -334,17 +358,19 @@ loginForm.addEventListener("submit", async e => {
   }
 });
 
-logoutBtn.addEventListener("click", async () => {
-  await signOut(auth);
-});
+async function logout(){
+  try{await signOut(auth);}catch(err){showError("Sign-out failed: "+err.message);}
+}
+logoutBtn.addEventListener("click",logout);
+document.getElementById("headerLogout").addEventListener("click",logout);
 
 input.addEventListener("input", () => {
   autoGrow();
-  sendBtn.disabled = !input.value.trim();
+  updateComposer();
 });
 
 input.addEventListener("keydown", e => {
-  if(e.key === "Enter" && !e.shiftKey){
+  if(e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode!==229){
     e.preventDefault();
     sendMessage();
   }
@@ -360,6 +386,8 @@ onAuthStateChanged(auth, user => {
     startMessages(user);
     input.focus();
   }else{
+    sessionVersion++; recentMessages=[]; sessionReady=false; sending=false;
+    searchInput.value=""; searchCount.textContent=""; input.value=""; autoGrow(); updateComposer(); showError("");
     if(unsubscribeMessages){
       unsubscribeMessages();
       unsubscribeMessages = null;
