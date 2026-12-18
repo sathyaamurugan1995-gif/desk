@@ -1,0 +1,10 @@
+const {test}=require("node:test");const assert=require("node:assert/strict");const C=require("./core.js");
+const item={id:"one",name:"Work gloves",sku:"glv",threshold:3},at="2026-12-19T01:00:00Z";
+const base=()=>C.upsertItem({items:[],movements:[]},item,10,"opening",at);
+const move=(id,kind,quantity)=>({id,itemId:"one",kind,quantity,note:"Test",at});
+test("opening balance creates a movement and SKU normalizes",()=>{const s=base();assert.equal(s.items[0].sku,"GLV");assert.equal(C.counts(s).get("one"),10);assert.equal(s.movements.length,1);});
+test("receive and issue counts derive from append-only history",()=>{const s=C.record(C.record(base(),move("r","in",5)),move("i","out",4));assert.equal(C.counts(s).get("one"),11);assert.equal(s.movements.length,3);});
+test("reject over-issue, invalid counts, unknown item and repeated movement IDs",()=>{const s=base();assert.throws(()=>C.record(s,move("i","out",11)),/Not enough/);assert.throws(()=>C.record(s,move("i","out",0)));assert.throws(()=>C.record(s,move("i","in",1.5)));assert.throws(()=>C.record(s,{...move("i","out",1),itemId:"missing"}));assert.throws(()=>C.record(s,move("opening","in",1)));assert.equal(C.counts(s).get("one"),10);});
+test("edit metadata and block duplicate SKU or second opening balance",()=>{const s=base();assert.throws(()=>C.upsertItem(s,{...item,id:"two"},0,"other",at));assert.throws(()=>C.upsertItem(s,item,5,"other",at));const updated=C.upsertItem(s,{...item,name:"Safety gloves",threshold:7},0,"other",at);assert.equal(updated.items[0].name,"Safety gloves");assert.equal(C.counts(updated).get("one"),10);});
+test("backup validates unique identities and nonnegative replay",()=>{const s=base();const payload={app:"stockroom",version:1,...s};assert.deepEqual(C.parseBackup(payload),s);assert.throws(()=>C.parseBackup({...payload,movements:[...s.movements,move("bad","out",11)]}));assert.throws(()=>C.parseBackup({...payload,items:[...s.items,s.items[0]]}));assert.throws(()=>C.parseBackup({app:"other",version:1,...s}));});
+test("CSV quotes strings and neutralizes formulas",()=>assert.equal(C.csv([["A",2,"=1+1",'c"d']]),'\uFEFF"A","2","\'=1+1","c""d"'));
