@@ -129,6 +129,15 @@
             background:var(--ink);color:var(--paper);border:none;border-radius:2px;cursor:pointer}
   .fl{font-size:12px;color:var(--ink2);margin-top:8px;display:block;line-height:1.5}
   :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+ .desk-nav{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+ .desk-nav a{color:var(--ink2)}
+ .watch-tools{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+ .watch-tools input{flex:1;min-width:175px;padding:9px 12px;border:1px solid var(--rule);border-radius:5px;background:var(--card);color:var(--ink);font:inherit}
+ .watch-action{display:flex;justify-content:flex-end;padding:0 12px 8px}
+ .watch-action button{min-height:34px}
+ .watch-action button[aria-pressed="true"]{color:var(--brass);border-color:var(--brass)}
+ .chip:focus-visible,.head:focus-visible,.desk-nav a:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+ .watch-note{margin:0 0 8px;color:var(--ink2);font-size:12px}
 </style>
 </head>
 <body>
@@ -137,7 +146,7 @@
 <header>
   <div class="mast"><h1>India market desk</h1><span class="clock" id="clock">—</span></div>
   <div class="status"><span class="dot" id="dot"></span><span id="mkt">Checking market hours…</span></div>
-</header>
+<nav class="desk-nav" aria-label="Desk apps"><a href="metals.html">Metals desk</a><a href="chat.html">Private chat</a></nav></header>
 
 <section class="cues">
   <div class="cuegrid" id="cuegrid"></div>
@@ -157,7 +166,13 @@
   <button class="chip" id="sort" aria-pressed="false">Sort: signal</button>
 </div>
 
-<div id="err" class="err" hidden></div>
+<div class="watch-tools">
+  <input id="stockSearch" type="search" placeholder="Search symbol or company" aria-label="Search stocks" autocomplete="off">
+  <button class="chip" id="onlyWatched" aria-pressed="false">Watchlist (0)</button>
+  <button class="chip" id="exportCsv" disabled>Export CSV</button>
+</div>
+<p class="watch-note">Save symbols to your watchlist on this device. Exports contain loaded, filtered prices.</p>
+<div id="err" class="err" role="status" hidden></div>
 <ul class="tape" id="tape"></ul>
 <div class="empty" id="empty" hidden></div>
 
@@ -445,7 +460,7 @@ function analyse(sym,pack,st){
     dayHigh:dayHigh, dayLow:dayLow, dayOpen:last.o, prevHigh:prev.h, prevLow:prev.l,
     d20High:d20High, d20Low:d20Low, yrHigh:yrHigh, yrLow:yrLow, offYrHigh:offYrHigh, offYrLow:offYrLow,
     rvol:rvol, vol:last.v, avgVol:avgVol, atr:a14, s20:s20, s50:s50, s200:s200, pos:pos,
-    dir:dir, score:score, hits:hits, trigger:trigger, stale:!isToday,
+    dir:dir, score:score, hits:hits, trigger:trigger, stale:!isToday, sessionDate:istKey(last.t),
     spark:bars.slice(-60).map(function(b){return b.c;})
   };
 }
@@ -468,6 +483,27 @@ function sparkSVG(v,dir){
 
 /* ================= state ================= */
 var results=[], cat="all", sector="all", sortBy="signal", openSet={}, athCache={}, loading=false;
+var watched = load("md.watched", []);
+if(!Array.isArray(watched)) watched=[];
+watched = watched.filter(function(sym,idx,list){return typeof sym==="string" && STOCKS.some(function(row){return row[0]===sym;}) && list.indexOf(sym)===idx;});
+var onlyWatched=false, searchQuery="", visibleRows=[];
+function matchesStockSearch(r, query){
+  return !query || [r.sym,r.name,r.sector].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+}
+function csvCell(value){
+  var s=value==null?"":String(value);
+  if(typeof value==="string" && /^[=+\-@\t\r]/.test(s)) s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+}
+function exportVisible(){
+  if(!visibleRows.length) return;
+  var rows=[["Symbol","Company","Sector","Last price (INR)","Change (%)","Session date (IST)","Last-session data","Watchlisted"]];
+  visibleRows.forEach(function(r){rows.push([r.sym,r.name,r.sector,r.ltp,r.chgPct,r.sessionDate,r.stale?"Yes":"No",watched.includes(r.sym)?"Yes":"No"]);});
+  var csv="\uFEFF"+rows.map(function(row){return row.map(csvCell).join(",");}).join("\r\n");
+  var url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8;"}));
+  var a=document.createElement("a"); a.href=url; a.download="market-desk-"+new Date().toISOString().slice(0,10)+".csv";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},1000);
+}
 
 var CATS=[
  ["all","All 100"],["up","Breaking up"],["down","Breaking down"],
@@ -548,10 +584,11 @@ function rowHTML(r){
     + '<a href="https://finance.yahoo.com/quote/'+encodeURIComponent(r.sym)+'.NS" target="_blank" rel="noopener">Yahoo</a></div>';
 
   return '<li class="row '+cls+(openSet[r.sym]?" open":"")+'" data-sym="'+r.sym+'">'
-    + '<div class="head" role="button" tabindex="0">'
+    + '<div class="head" role="button" tabindex="0" aria-expanded="'+Boolean(openSet[r.sym])+'">'
     +   '<div><div class="sym">'+r.sym+'</div><div class="nm">'+r.name+' \u00b7 '+r.sector+'</div></div>'
     +   '<div class="px"><div class="ltp">'+rs(r.ltp)+'</div><div class="chg '+col+'">'+pct(r.chgPct)+'</div></div>'
     + '</div>'
+    + '<div class="watch-action"><button class="chip watch-btn" data-watch="'+r.sym+'" aria-pressed="'+watched.includes(r.sym)+'" aria-label="Watchlist for '+r.sym+'">'+(watched.includes(r.sym)?'★ Saved':'☆ Watch')+'</button></div>'
     + (tags?'<div class="tags">'+tags+'</div>':"")
     + '<div class="meter"><i style="width:'+r.score+'%"></i></div>'
     + '<div class="detail">'
@@ -578,16 +615,21 @@ function rowHTML(r){
 function render(){
   var list=results.filter(function(r){
     if(sector!=="all"&&r.sector!==sector) return false;
-    return inCat(r);
+    return inCat(r) && matchesStockSearch(r,searchQuery) && (!onlyWatched||watched.includes(r.sym));
   });
   if(sortBy==="signal") list.sort(function(a,b){return b.score-a.score||Math.abs(b.chgPct)-Math.abs(a.chgPct);});
   else if(cat==="lose") list.sort(function(a,b){return a.chgPct-b.chgPct;});
   else list.sort(function(a,b){return b.chgPct-a.chgPct;});
 
+  visibleRows=list;
+  var watchToggle=document.getElementById("onlyWatched");
+  watchToggle.textContent="Watchlist ("+watched.length+")";
+  watchToggle.setAttribute("aria-pressed",String(onlyWatched));
+  document.getElementById("exportCsv").disabled=!list.length;
   document.getElementById("tape").innerHTML=list.map(rowHTML).join("");
   var e=document.getElementById("empty");
   if(!list.length){ e.hidden=false;
-    e.textContent = results.length ? "Nothing matches that filter right now." : "No data loaded. Tap Refresh.";
+    e.textContent = onlyWatched&&!watched.length ? "Your watchlist is empty. Turn off the watchlist filter and tap Watch on a stock." : results.length ? "Nothing matches these filters right now." : "No data loaded. Tap Refresh.";
   } else e.hidden=true;
 
   var ups=results.filter(function(r){return r.dir==="up"&&r.score>=50;}).length;
@@ -691,9 +733,7 @@ async function loadAll(){
   if(failed.length){
     errEl.hidden=false;
     if(failed.length===total){
-      errEl.innerHTML="No prices came through. Last error: <b>"+(reason||"unknown")+"</b>."
-        +"<br><br>If it says <i>blocked or unreachable</i>, this page is running somewhere that forbids outside requests \u2014 save the file and open it in Safari. "
-        +"If it says <i>HTTP 429</i>, the relay is rate-limited: wait five minutes. Run the connection check below to see which relays are alive.";
+      errEl.textContent="No prices came through. Last error: "+(reason||"unknown")+". If blocked or unreachable, try the hosted page. For HTTP 429, wait and retry. Run the connection check to diagnose relays.";
     } else {
       errEl.textContent = failed.length+" symbol"+(failed.length>1?"s":"")+" didn't load: "+failed.join(", ")
         +". Usually a rate limit or a ticker that has been renamed.";
@@ -743,17 +783,28 @@ async function scanExtremes(){
 }
 
 document.getElementById("tape").addEventListener("click",function(e){
+  var wb=e.target.closest(".watch-btn");
+  if(wb){
+    var sym=wb.dataset.watch;
+    watched=watched.includes(sym)?watched.filter(function(x){return x!==sym;}):watched.concat(sym);
+    save("md.watched",watched); render();
+    var next=Array.from(document.querySelectorAll(".watch-btn")).find(function(x){return x.dataset.watch===sym;});
+    (next||document.getElementById("onlyWatched")).focus(); return;
+  }
   var ab=e.target.closest(".athbtn");
   if(ab){ e.stopPropagation(); ab.textContent="Loading…"; loadATH(ab.dataset.sym).then(render); return; }
   var h=e.target.closest(".head"); if(!h) return;
   var li=h.closest("li.row"); li.classList.toggle("open");
-  openSet[li.dataset.sym]=li.classList.contains("open");
+  openSet[li.dataset.sym]=li.classList.contains("open"); h.setAttribute("aria-expanded",String(openSet[li.dataset.sym]));
 });
 document.getElementById("tape").addEventListener("keydown",function(e){
   if(e.key!=="Enter"&&e.key!==" ") return;
   var h=e.target.closest(".head"); if(!h) return; e.preventDefault(); h.click();
 });
 
+document.getElementById("stockSearch").addEventListener("input",function(){searchQuery=this.value;render();});
+document.getElementById("onlyWatched").addEventListener("click",function(){onlyWatched=!onlyWatched;render();});
+document.getElementById("exportCsv").addEventListener("click",exportVisible);
 document.getElementById("refresh").addEventListener("click",function(){ loadAll(); loadCues(); });
 document.getElementById("sort").addEventListener("click",function(){
   sortBy = sortBy==="signal" ? "move" : "signal";
@@ -770,9 +821,9 @@ document.getElementById("diag").addEventListener("click",async function(){
     var t0=Date.now(), msg;
     try{ var j=await viaTransport(i,target);
       msg='<b class="up">works</b> \u2014 \u20B9'+j.chart.result[0].meta.regularMarketPrice+' in '+(Date.now()-t0)+'ms';
-    }catch(e){ msg='<span class="down">'+e.message.replace(/^[^:]+:\s*/,"")+'</span>'; }
-    lines.push("<b>"+TRANSPORTS[i].n+"</b> \u2014 "+msg);
-    out.innerHTML=lines.join("<br>");
+    }catch(e){ msg=e.message.replace(/^[^:]+:\s*/,""); }
+    lines.push(TRANSPORTS[i].n+" — "+msg.replace(/<[^>]*>/g,""));
+    out.textContent=lines.join("\n"); out.style.whiteSpace="pre-line";
   }
 });
 
@@ -844,6 +895,7 @@ document.getElementById("learn").innerHTML = [
 
 /* ================= boot ================= */
 athCache = load("md.ath",{}) || {};
+document.getElementById("onlyWatched").textContent="Watchlist ("+watched.length+")";
 tickClock();
 setInterval(tickClock,20000);
 loadCues();

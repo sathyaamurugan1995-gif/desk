@@ -100,6 +100,13 @@
   .learn b{color:var(--ink);font-weight:600}
   .learn ul{margin:0 0 10px;padding-left:18px}
   :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+ .desk-nav{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:13px}
+ .desk-nav a{color:var(--ink2)}
+ .estimate-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ .estimate-grid label{display:grid;gap:5px;font-size:12px;color:var(--ink2)}
+ .estimate-grid input,.estimate-grid select{width:100%;min-width:0;border:1px solid var(--rule);border-radius:5px;color:var(--ink);background:var(--card);font:inherit;padding:9px}
+ .estimate-total{display:block;font-size:24px;font-weight:600;margin:10px 0 4px}
+ .estimate-note{font-size:12px;color:var(--ink2)}
 </style>
 </head>
 <body>
@@ -111,7 +118,7 @@
     <span class="clock" id="clock">—</span>
   </div>
   <div class="sub" id="fxline">Loading exchange rates…</div>
-</header>
+<nav class="desk-nav" aria-label="Desk apps"><a href="index.html">India market desk</a><a href="chat.html">Private chat</a></nav></header>
 
 <div class="curbar">
   <button class="chip" data-cur="SGD" aria-pressed="true">SGD</button>
@@ -143,6 +150,17 @@
 <div class="sec" id="unitsHead">Price by weight</div>
 <table class="t" id="units"></table>
 
+<div class="sec">Custom weight estimate</div>
+<div class="box" id="estimate">
+  <div class="estimate-grid">
+    <label>Weight<input type="number" id="weight" value="10" min="0.000001" step="any" inputmode="decimal"></label>
+    <label>Unit<select id="weightUnit"><option value="g">Grams</option><option value="kg">Kilograms</option><option value="oz">Troy ounces</option><option value="lb">Pounds</option></select></label>
+    <label id="purityLabel">Gold purity<select id="estimatePurity"><option value="24">24K</option><option value="22">22K</option><option value="18">18K</option><option value="14">14K</option></select></label>
+  </div>
+  <output id="estimateTotal" class="estimate-total" aria-live="polite">—</output>
+  <div id="estimateSource" class="estimate-note">Waiting for benchmark prices.</div>
+  <div class="estimate-note">Metal-content estimate only; excludes dealer premiums, taxes and making charges.</div>
+</div>
 <div class="sec">What it costs to actually buy</div>
 <div class="box" id="retail"></div>
 
@@ -232,10 +250,10 @@ function toSeries(j){
   if(!r||!r.timestamp) return null;
   var q=r.indicators.quote[0],out=[];
   for(var i=0;i<r.timestamp.length;i++){
-    if(q.close[i]==null) continue;
+    if(!Number.isFinite(q.close[i])||q.close[i]<=0||!Number.isFinite(r.timestamp[i])) continue;
     out.push({t:r.timestamp[i]*1000,c:q.close[i]});
   }
-  return {pts:out, meta:r.meta||{}};
+  return out.length?{pts:out, meta:r.meta||{}}:null;
 }
 
 /* ---- dates ---- */
@@ -254,7 +272,7 @@ function fxAt(ccy, ms){
   var keys=m.keys, lo=0, hi=keys.length-1, best=null;
   while(lo<=hi){ var mid=(lo+hi)>>1;
     if(keys[mid]<=k){ best=m.map[keys[mid]]; lo=mid+1; } else hi=mid-1; }
-  return best!=null?best:m.map[keys[0]];
+  return best; // Do not apply a future FX quote to an earlier metal price.
 }
 /* returns array of {t, v} where v = price per display unit in `cur` */
 function converted(mk, ccy){
@@ -286,7 +304,12 @@ function chgCls(n){ return n>0?"up":n<0?"down":""; }
 /* ---- chart ---- */
 var chartPts=[];
 function drawChart(){
-  var arr=converted(metal,cur); if(!arr||!arr.length) return;
+  var arr=converted(metal,cur);
+  if(!arr||!arr.length){
+    chartPts=[]; document.getElementById("chart").textContent="";
+    document.getElementById("axL").textContent=""; document.getElementById("axR").textContent="";
+    document.getElementById("scrub").textContent="No chart data"; return;
+  }
   arr=sliceRange(arr); chartPts=arr;
   var W=340,H=170,PAD=6;
   var vals=arr.map(function(p){return p.v;});
@@ -295,7 +318,7 @@ function drawChart(){
   var col = up?"var(--up)":"var(--down)";
   var pts=[],area=[];
   for(var i=0;i<arr.length;i++){
-    var x=(i/(arr.length-1))*W, y=H-PAD-((arr[i].v-lo)/sp)*(H-PAD*2);
+    var x=(i/Math.max(arr.length-1,1))*W, y=H-PAD-((arr[i].v-lo)/sp)*(H-PAD*2);
     pts.push(x.toFixed(1)+","+y.toFixed(1));
   }
   area = "M0,"+H+" L"+pts.join(" L")+" L"+W+","+H+" Z";
@@ -323,7 +346,7 @@ function drawChart(){
     var p=chartPts[i];
     document.getElementById("scrub").innerHTML="<b>"+money(p.v)+"</b> \u00b7 "+shortDate(p.t);
     var c=svg.querySelector("#cross");
-    if(c){ var X=(i/(chartPts.length-1))*340; c.setAttribute("x1",X); c.setAttribute("x2",X); c.setAttribute("opacity","0.5"); }
+    if(c){ var X=(i/Math.max(chartPts.length-1,1))*340; c.setAttribute("x1",X); c.setAttribute("x2",X); c.setAttribute("opacity","0.5"); }
   }
   function off(){
     var c=svg.querySelector("#cross"); if(c) c.setAttribute("opacity","0");
@@ -368,14 +391,14 @@ function renderHero(){
   var d1=pctOver(arr,1);
   var el=document.getElementById("heroChg");
   el.className="hc "+chgCls(d1);
-  el.textContent=(d1==null?"":pct(d1)+" today");
+  el.textContent=arr&&arr.length?(d1==null?"":pct(d1)+" vs previous observation · ")+"Last observation "+dkey(arr[arr.length-1].t):"";
 }
 
 function renderPerf(){
   var arr=converted(metal,cur);
-  var defs=[["1 week",5],["1 month",22],["3 months",66],["6 months",130],["1 year",256],["5 years",99999]];
+  var defs=[["1 week",5],["1 month",22],["3 months",66],["6 months",130],["1 year",256],["Available history",99999]];
   document.getElementById("perf").innerHTML=defs.map(function(d){
-    var p=pctOver(arr,Math.min(d[1],arr?arr.length-1:0));
+    var p=d[1]===99999?pctOver(arr,arr?arr.length-1:0):arr&&arr.length>d[1]?pctOver(arr,d[1]):null;
     return '<div>'+d[0]+'<b class="'+chgCls(p)+'">'+pct(p)+'</b></div>';
   }).join("");
 }
@@ -386,7 +409,7 @@ function renderUnits(){
   var g=arr&&arr.length?arr[arr.length-1].v:null;   /* per gram, or per kg for copper */
   var t=document.getElementById("units");
   var head=document.getElementById("unitsHead");
-  if(g==null){ t.innerHTML=""; return; }
+  if(g==null){ head.textContent="Price by weight"; t.innerHTML=""; return; }
 
   if(metal==="gold"){
     head.textContent="Gold by purity";
@@ -440,33 +463,54 @@ function renderRetail(){
      '<div class="inrow"><label>India import duty %</label><input id="d1" inputmode="decimal" value="'+duty.inDuty+'"></div>'
     +'<div class="inrow"><label>India GST %</label><input id="d2" inputmode="decimal" value="'+duty.inGst+'"></div>'
     +'<div class="inrow"><label>Jewellery making charge %</label><input id="d3" inputmode="decimal" value="'+duty.inMaking+'"></div>'
-    +'<div class="inrow"><label>Singapore dealer premium %</label><input id="d4" inputmode="decimal" value="'+duty.sgPrem+'"></div>'
+    +'<div class="inrow"><label>Singapore markup / applicable taxes %</label><input id="d4" inputmode="decimal" value="'+duty.sgPrem+'"></div>'
     +'<table class="t" style="margin-top:10px">'
     +'<tr><th>Estimate ('+unitLabel+')</th><th>Cost</th></tr>'
     +'<tr><td>International benchmark</td><td>'+(cur==="INR"?"\u20B9"+(gI*mult).toLocaleString("en-IN",{maximumFractionDigits:0}):"S$"+(gS*mult).toLocaleString("en-SG",{maximumFractionDigits:0}))+'</td></tr>'
     +'<tr><td>India, bullion (duty + GST)</td><td>\u20B9'+inBullion.toLocaleString("en-IN",{maximumFractionDigits:0})+'</td></tr>'
     +'<tr><td>India, jewellery (+ making)</td><td>\u20B9'+inJewel.toLocaleString("en-IN",{maximumFractionDigits:0})+'</td></tr>'
-    +'<tr class="hl"><td>Singapore, bullion (GST exempt)</td><td>S$'+sgBullion.toLocaleString("en-SG",{maximumFractionDigits:0})
+    +'<tr class="hl"><td>Singapore, estimated bullion</td><td>S$'+sgBullion.toLocaleString("en-SG",{maximumFractionDigits:0})
       +(sgInInr!=null?' <span style="color:var(--ink2);font-weight:500">\u2248 \u20B9'+sgInInr.toLocaleString("en-IN",{maximumFractionDigits:0})+'</span>':'')+'</td></tr>'
     +'</table>'
     + (diff!=null
         ? '<div class="gap">Buying bullion in India works out about <b>'+Math.abs(diff).toFixed(1)+'% '
-          +(diff>0?'more expensive':'cheaper')+'</b> than Singapore on these assumptions, almost entirely because '
-          +'qualifying investment bullion is GST-exempt in Singapore while India charges duty plus GST. '
+          +(diff>0?'more expensive':'cheaper')+'</b> than Singapore on these assumptions. '
+          +'These inputs do not automatically determine tax eligibility or the actual amount payable. '
           +'Carrying metal into India is a separate matter \u2014 passengers have a limited duty-free allowance and '
           +'anything above it is dutiable and must be declared.</div>'
         : "");
 
   ["d1","d2","d3","d4"].forEach(function(id,i){
     document.getElementById(id).addEventListener("change",function(){
-      var v=parseFloat(this.value); if(isNaN(v)||v<0) return;
+      var v=parseFloat(this.value); if(!Number.isFinite(v)||v<0||v>1000){this.value=duty[["inDuty","inGst","inMaking","sgPrem"][i]];return;}
       duty[["inDuty","inGst","inMaking","sgPrem"][i]]=v;
       save("mt.duty",duty); renderRetail();
     });
   });
 }
 
-function renderAll(){ renderStrip(); renderHero(); drawChart(); renderPerf(); renderUnits(); renderRetail(); }
+function benchmarkEstimate(price, weight, unit, displayUnit, karat){
+  var gramsPerUnit={g:1,kg:1000,oz:OZ,lb:LB};
+  if(!Number.isFinite(price)||price<0||!Number.isFinite(weight)||weight<=0||!gramsPerUnit[unit]||!Number.isFinite(karat)||karat<=0||karat>24) return null;
+  var value=price*weight*gramsPerUnit[unit]/(displayUnit==="kg"?1000:1)*karat/24;
+  return Number.isFinite(value)?value:null;
+}
+function renderEstimate(){
+  var cfg=METALS.find(function(m){return m.k===metal;});
+  var arr=converted(metal,cur), last=arr&&arr.length?arr[arr.length-1]:null;
+  var weight=document.getElementById("weight").valueAsNumber;
+  var unit=document.getElementById("weightUnit").value;
+  document.getElementById("purityLabel").style.display=metal==="gold"?"grid":"none";
+  var karat=metal==="gold"?Number(document.getElementById("estimatePurity").value):24;
+  var total=last?benchmarkEstimate(last.v,weight,unit,cfg.disp,karat):null;
+  document.getElementById("estimateTotal").textContent=total==null?"—":money(total);
+  document.getElementById("estimateSource").textContent=!last?"Waiting for benchmark prices.":total==null?"Enter a positive weight.":cfg.n+" benchmark · "+dkey(last.t)+" · "+cur;
+}
+["weight","weightUnit","estimatePurity"].forEach(function(id){
+  document.getElementById(id).addEventListener("input",renderEstimate);
+  document.getElementById(id).addEventListener("change",renderEstimate);
+});
+function renderAll(){ renderStrip(); renderHero(); drawChart(); renderPerf(); renderUnits(); renderRetail(); renderEstimate(); }
 
 /* ---- load ---- */
 async function loadAll(){
@@ -500,8 +544,8 @@ async function loadAll(){
   renderAll();
   if(fail.length){
     errEl.hidden=false;
-    errEl.innerHTML = fail.length>=5
-      ? "Nothing loaded. Last error: <b>"+(reason||"unknown")+"</b>. If that says <i>blocked or unreachable</i>, open this page from its https address rather than a local file."
+    errEl.textContent = fail.length>=5
+      ? "Prices may be unavailable. Last error: "+(reason||"unknown")+". If blocked or unreachable, try the hosted page."
       : "Couldn't load: "+fail.join(", ")+". Tap Refresh.";
   }
   loading=false;
@@ -565,7 +609,10 @@ document.getElementById("learn").innerHTML=[
 ].join("");
 
 /* ---- boot ---- */
-cur=load("mt.cur","SGD"); metal=load("mt.metal","gold"); duty=load("mt.duty",duty);
+cur=load("mt.cur","SGD"); if(!["SGD","INR"].includes(cur)) cur="SGD";
+metal=load("mt.metal","gold"); if(!METALS.some(function(m){return m.k===metal;})) metal="gold";
+var savedDuty=load("mt.duty",{});
+Object.keys(duty).forEach(function(k){var v=savedDuty&&savedDuty[k];if(typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000) duty[k]=v;});
 document.querySelectorAll(".chip[data-cur]").forEach(function(x){x.setAttribute("aria-pressed",String(x.dataset.cur===cur));});
 loadAll();
 })();
